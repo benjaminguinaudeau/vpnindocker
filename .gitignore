@@ -1,0 +1,23 @@
+# Credentials and secrets
+.env
+privatekey*
+publickey*
+
+# Mullvad config with account credentials
+mullvad_config_*/
+
+# OS files
+.DS_Store
+*.swp
+*.swo
+
+# Temporary files
+*.tmp
+*.log
+
+# R/knitr output files
+examples/*.html
+*.Rhistory
+
+# Claude Code local config
+.claude/

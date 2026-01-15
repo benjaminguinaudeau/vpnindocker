@@ -1,0 +1,24 @@
+Package: vpnproxy
+Title: Make HTTP Requests Through Mullvad VPN SOCKS5 Proxies
+Version: 0.1.0
+Authors@R:
+    person("Benjamin", "Guinaudeau", , "benjamin.guinaudeau@gmail.com", role = c("aut", "cre"))
+Description: Provides a tidy interface for making HTTP requests through Mullvad
+    VPN SOCKS5 proxies. Requires Docker containers running the VPN infrastructure.
+    Supports fetching and caching the Mullvad proxy list, making requests through
+    specific proxies, and checking VPN container health.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Imports:
+    httr2 (>= 1.0.0),
+    jsonlite,
+    tibble,
+    dplyr,
+    stringr,
+    cli,
+    rappdirs
+Suggests:
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3

@@ -1,0 +1,66 @@
+services:
+  # VPN Gateway 1 - New York
+  vpn-nyc:
+    image: qmcgaw/gluetun
+    container_name: vpn-nyc
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "8080:8080"  # Expose API worker port
+    environment:
+      - VPN_SERVICE_PROVIDER=mullvad
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WG_PRIVATE_KEY_1}
+      - WIREGUARD_ADDRESSES=${WG_ADDRESS_1}
+      - SERVER_CITIES=New York NY
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "https://am.i.mullvad.net/connected"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # VPN Gateway 2 - London
+  vpn-london:
+    image: qmcgaw/gluetun
+    container_name: vpn-london
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "8081:8080"  # Expose API worker port (different host port)
+    environment:
+      - VPN_SERVICE_PROVIDER=mullvad
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WG_PRIVATE_KEY_2}
+      - WIREGUARD_ADDRESSES=${WG_ADDRESS_2}
+      - SERVER_CITIES=London
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "https://am.i.mullvad.net/connected"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # API Worker using NYC VPN
+  api-nyc:
+    build: ./api-worker
+    container_name: api-nyc
+    network_mode: "service:vpn-nyc"
+    depends_on:
+      vpn-nyc:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # API Worker using London VPN
+  api-london:
+    build: ./api-worker
+    container_name: api-london
+    network_mode: "service:vpn-london"
+    depends_on:
+      vpn-london:
+        condition: service_healthy
+    restart: unless-stopped

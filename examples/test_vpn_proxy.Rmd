@@ -1,0 +1,485 @@
+---
+title: "VPN Proxy Testing - Google Search from Different Locations"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Setup
+
+Load the vpnproxy package and check that containers are running.
+```{r load-package}
+devtools::load_all("../vpnproxy")
+```
+
+### Check VPN Status
+
+```{r vpn-status}
+status <- vpn_status()
+knitr::kable(status)
+```
+
+```{r check-running}
+if (!vpn_is_running()) {
+  stop("VPN containers are not running. Run 'docker compose up -d' first.")
+}
+cat("VPN containers are healthy!\n")
+```
+
+## Proxy List
+
+Fetch the available SOCKS5 proxies from Mullvad.
+
+```{r get-proxies}
+proxies <- get_proxies()
+cat("Total proxies available:", nrow(proxies), "\n")
+```
+
+### Proxies by Country
+
+```{r proxies-by-country}
+proxies |>
+  dplyr::count(country, sort = TRUE) |>
+  head(10) |>
+  knitr::kable(caption = "Top 10 Countries by Proxy Count")
+```
+
+### Sample Proxies
+
+```{r sample-proxies}
+proxies |>
+  dplyr::slice_sample(n = 5) |>
+  knitr::kable()
+```
+
+## Verify Exit IPs
+
+Let's verify that requests exit from different IPs based on the proxy used.
+
+### Without Proxy (Direct VPN Exit)
+
+```{r direct-exit}
+# Request through NYC container without SOCKS5 proxy
+direct_nyc <- vpn_get("https://api.ipify.org", proxy = NULL, container = "nyc")
+cat("NYC container direct exit IP:", direct_nyc$body, "\n")
+
+# Request through London container without SOCKS5 proxy
+direct_london <- vpn_get("https://api.ipify.org", proxy = NULL, container = "london")
+cat("London container direct exit IP:", direct_london$body, "\n")
+```
+### With SOCKS5 Proxy (Different Exit)
+
+```{r proxy-exit}
+# Get a proxy from Sydney, Australia
+sydney_proxy <- get_proxies(city = "Sydney")$proxy[1]
+cat("Using Sydney proxy:", sydney_proxy, "\n")
+
+result_sydney <- vpn_get("https://api.ipify.org", proxy = sydney_proxy, container = "nyc")
+cat("Exit IP through Sydney proxy:", result_sydney$body, "\n")
+
+# Get a proxy from Tokyo, Japan
+tokyo_proxies <- get_proxies(country = "Japan")
+if (nrow(tokyo_proxies) > 0) {
+  tokyo_proxy <- tokyo_proxies$proxy[1]
+  cat("Using Japan proxy:", tokyo_proxy, "\n")
+
+  result_tokyo <- vpn_get("https://api.ipify.org", proxy = tokyo_proxy, container = "nyc")
+  cat("Exit IP through Japan proxy:", result_tokyo$body, "\n")
+}
+```
+
+## Geographic Location Verification
+
+Now let's demonstrate that requests from different proxies exit from different geographic locations.
+We'll use IP geolocation services to verify the exit location for each proxy.
+
+**Note:** Google Search blocks non-JavaScript requests, so we use IP geolocation APIs instead.
+
+### Helper Function
+
+```{r geo-helper}
+get_geo_info <- function(proxy = NULL, container = "auto") {
+  # Use ip-api.com which returns JSON with geographic info
+  result <- vpn_request(
+    url = "http://ip-api.com/json/?fields=status,message,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,query",
+    proxy = proxy,
+    container = container,
+    timeout = 30
+  )
+
+  if (result$status == 200) {
+    geo <- jsonlite::fromJSON(result$body)
+    geo$proxy_used <- result$proxy_used
+    geo
+  } else {
+    list(
+      status = "fail",
+      proxy_used = result$proxy_used,
+      message = paste("HTTP", result$status)
+    )
+  }
+}
+```
+
+### Geographic Info from Different Proxy Locations
+
+```{r geo-search}
+# Wrapper with retry logic
+safe_geo <- function(country, max_retries = 3) {
+  for (attempt in 1:max_retries) {
+    proxy <- get_random_proxy(country = country)
+    cat("Attempt", attempt, "- Proxy:", proxy, "\n")
+
+    result <- tryCatch({
+      get_geo_info(proxy = proxy)
+    }, error = function(e) {
+      cat("Error:", conditionMessage(e), "\n")
+      NULL
+    })
+
+    if (!is.null(result) && result$status == "success") {
+      return(result)
+    }
+    Sys.sleep(1)
+  }
+
+  list(status = "fail", proxy_used = proxy, message = "All retries failed")
+}
+
+# From US
+cat("\n=== Requesting from US proxy ===\n")
+us_geo <- safe_geo("USA")
+cat("Status:", us_geo$status, "\n")
+if (us_geo$status == "success") {
+  cat("Exit IP:", us_geo$query, "\n")
+  cat("Country:", us_geo$country, "(", us_geo$countryCode, ")\n")
+  cat("City:", us_geo$city, ",", us_geo$regionName, "\n")
+  cat("ISP:", us_geo$isp, "\n")
+}
+
+# From UK
+cat("\n=== Requesting from UK proxy ===\n")
+uk_geo <- safe_geo("UK")
+cat("Status:", uk_geo$status, "\n")
+if (uk_geo$status == "success") {
+  cat("Exit IP:", uk_geo$query, "\n")
+  cat("Country:", uk_geo$country, "(", uk_geo$countryCode, ")\n")
+  cat("City:", uk_geo$city, ",", uk_geo$regionName, "\n")
+  cat("ISP:", uk_geo$isp, "\n")
+}
+
+# From Japan
+cat("\n=== Requesting from Japan proxy ===\n")
+jp_geo <- safe_geo("Japan")
+cat("Status:", jp_geo$status, "\n")
+if (jp_geo$status == "success") {
+  cat("Exit IP:", jp_geo$query, "\n")
+  cat("Country:", jp_geo$country, "(", jp_geo$countryCode, ")\n")
+  cat("City:", jp_geo$city, ",", jp_geo$regionName, "\n")
+  cat("ISP:", jp_geo$isp, "\n")
+}
+
+# From Australia
+cat("\n=== Requesting from Australia proxy ===\n")
+au_geo <- safe_geo("Australia")
+cat("Status:", au_geo$status, "\n")
+if (au_geo$status == "success") {
+  cat("Exit IP:", au_geo$query, "\n")
+  cat("Country:", au_geo$country, "(", au_geo$countryCode, ")\n")
+  cat("City:", au_geo$city, ",", au_geo$regionName, "\n")
+  cat("ISP:", au_geo$isp, "\n")
+}
+
+# From Germany
+cat("\n=== Requesting from Germany proxy ===\n")
+de_geo <- safe_geo("Germany")
+cat("Status:", de_geo$status, "\n")
+if (de_geo$status == "success") {
+  cat("Exit IP:", de_geo$query, "\n")
+  cat("Country:", de_geo$country, "(", de_geo$countryCode, ")\n")
+  cat("City:", de_geo$city, ",", de_geo$regionName, "\n")
+  cat("ISP:", de_geo$isp, "\n")
+}
+```
+
+### Geographic Results Summary
+
+```{r geo-summary}
+all_geo <- list(
+  USA = us_geo,
+  UK = uk_geo,
+  Japan = jp_geo,
+  Australia = au_geo,
+  Germany = de_geo
+)
+
+# Build summary table
+geo_df <- tibble::tibble(
+  requested_country = names(all_geo),
+  proxy_used = sapply(all_geo, function(x) x$proxy_used %||% NA),
+  exit_ip = sapply(all_geo, function(x) x$query %||% NA),
+  actual_country = sapply(all_geo, function(x) x$country %||% NA),
+  city = sapply(all_geo, function(x) x$city %||% NA),
+  isp = sapply(all_geo, function(x) x$isp %||% NA)
+)
+
+knitr::kable(geo_df, caption = "Geographic Exit Points by Proxy Location")
+```
+
+### Conclusion: Geographic Verification
+
+```{r geo-conclusion}
+cat("=== GEOGRAPHIC VERIFICATION RESULTS ===\n\n")
+
+# Check how many matched requested location
+matches <- sapply(names(all_geo), function(loc) {
+  geo <- all_geo[[loc]]
+  if (geo$status != "success") return(FALSE)
+
+  # Check if country matches (handle UK/United Kingdom)
+  requested <- tolower(loc)
+  actual <- tolower(geo$country)
+
+  if (requested == "usa") requested <- "united states"
+  if (requested == "uk") requested <- "united kingdom"
+
+  grepl(requested, actual) || grepl(actual, requested)
+})
+
+match_count <- sum(matches)
+total_count <- sum(sapply(all_geo, function(x) x$status == "success"))
+
+cat("Successful requests:", total_count, "/ 5\n")
+cat("Country matches:", match_count, "/", total_count, "\n\n")
+
+if (match_count == total_count && total_count > 0) {
+  cat("CONCLUSION: All proxies exit from their expected geographic locations!\n")
+  cat("The VPN proxy system is correctly routing traffic through different countries.\n")
+} else if (match_count > 0) {
+  cat("CONCLUSION: Most proxies exit from expected locations.\n")
+  cat("Some may use nearby data centers in different countries.\n")
+} else {
+  cat("CONCLUSION: Unable to verify geographic routing.\n")
+}
+
+# Show unique countries
+unique_countries <- unique(na.omit(sapply(all_geo, function(x) x$country)))
+cat("\nUnique exit countries detected:", paste(unique_countries, collapse = ", "), "\n")
+```
+
+## Google Search: "What food around me?"
+
+Now let's query Google from different geographic locations using JavaScript rendering.
+The `vpn_render()` function uses Playwright (headless Chromium) to execute JavaScript,
+which is required for Google Search to return actual results.
+
+### Helper Function
+
+```{r google-helper}
+search_google <- function(query, proxy = NULL, container = "auto") {
+  url <- paste0("https://www.google.com/search?q=", utils::URLencode(query, reserved = TRUE))
+
+  result <- vpn_render(
+    url = url,
+    proxy = proxy,
+    container = container,
+    timeout = 60000  # 60 seconds for JS rendering
+  )
+
+  body <- result$body
+
+  # Extract search result titles (h3 tags)
+  h3_pattern <- '<h3[^>]*class="[^"]*LC20lb[^"]*"[^>]*>([^<]+)</h3>'
+  h3_matches <- regmatches(body, gregexpr(h3_pattern, body, perl = TRUE))[[1]]
+  titles <- gsub('<[^>]+>', '', h3_matches)
+  titles <- trimws(titles)
+  titles <- titles[nchar(titles) > 5]
+
+  list(
+    status = result$status,
+    proxy = result$proxy_used,
+    body_length = nchar(body),
+    titles = titles
+  )
+}
+```
+
+### Search from Different Locations
+
+```{r google-search, cache=FALSE}
+query <- "What food around me?"
+
+# Safe wrapper with error handling
+safe_google <- function(query, country, max_retries = 2) {
+  for (attempt in 1:max_retries) {
+    proxy <- get_random_proxy(country = country)
+    cat("Attempt", attempt, "- Proxy:", proxy, "\n")
+
+    result <- tryCatch({
+      search_google(query, proxy = proxy)
+    }, error = function(e) {
+      cat("Error:", conditionMessage(e), "\n")
+      NULL
+    })
+
+    if (!is.null(result) && result$status == 200 && length(result$titles) > 0) {
+      return(result)
+    }
+    Sys.sleep(2)
+  }
+
+  list(status = NA, proxy = proxy, body_length = 0, titles = character(0))
+}
+
+# From US
+cat("\n=== Searching from US proxy ===\n")
+us_search <- safe_google(query, "USA")
+cat("Status:", us_search$status, "\n")
+cat("Response size:", us_search$body_length, "characters\n")
+cat("Titles found:", length(us_search$titles), "\n")
+
+# From UK
+cat("\n=== Searching from UK proxy ===\n")
+uk_search <- safe_google(query, "UK")
+cat("Status:", uk_search$status, "\n")
+cat("Response size:", uk_search$body_length, "characters\n")
+cat("Titles found:", length(uk_search$titles), "\n")
+
+# From Japan
+cat("\n=== Searching from Japan proxy ===\n")
+jp_search <- safe_google(query, "Japan")
+cat("Status:", jp_search$status, "\n")
+cat("Response size:", jp_search$body_length, "characters\n")
+cat("Titles found:", length(jp_search$titles), "\n")
+
+# From Australia
+cat("\n=== Searching from Australia proxy ===\n")
+au_search <- safe_google(query, "Australia")
+cat("Status:", au_search$status, "\n")
+cat("Response size:", au_search$body_length, "characters\n")
+cat("Titles found:", length(au_search$titles), "\n")
+```
+
+### Google Search Results by Location
+
+#### US Results
+```{r us-google-results}
+if (length(us_search$titles) > 0) {
+  cat(paste("-", head(us_search$titles, 8)), sep = "\n")
+} else {
+  cat("No results extracted\n")
+}
+```
+
+#### UK Results
+```{r uk-google-results}
+if (length(uk_search$titles) > 0) {
+  cat(paste("-", head(uk_search$titles, 8)), sep = "\n")
+} else {
+  cat("No results extracted\n")
+}
+```
+
+#### Japan Results
+```{r jp-google-results}
+if (length(jp_search$titles) > 0) {
+  cat(paste("-", head(jp_search$titles, 8)), sep = "\n")
+} else {
+  cat("No results extracted\n")
+}
+```
+
+#### Australia Results
+```{r au-google-results}
+if (length(au_search$titles) > 0) {
+  cat(paste("-", head(au_search$titles, 8)), sep = "\n")
+} else {
+  cat("No results extracted\n")
+}
+```
+
+### Comparing Google Results Across Locations
+
+```{r google-comparison}
+all_search <- list(
+  USA = us_search,
+  UK = uk_search,
+  Japan = jp_search,
+  Australia = au_search
+)
+
+# Get all titles
+all_google_titles <- lapply(all_search, function(x) x$titles)
+
+cat("=== GOOGLE SEARCH RESULTS COMPARISON ===\n\n")
+
+# Summary table
+search_df <- tibble::tibble(
+  location = names(all_search),
+  proxy = sapply(all_search, function(x) x$proxy %||% NA),
+  status = sapply(all_search, function(x) x$status %||% NA),
+  titles_found = sapply(all_search, function(x) length(x$titles))
+)
+
+knitr::kable(search_df, caption = "Google Search Results by Location")
+
+# Calculate uniqueness
+total_titles <- sum(sapply(all_google_titles, length))
+unique_titles <- length(unique(unlist(all_google_titles)))
+
+cat("\n=== ANALYSIS ===\n")
+cat("Total titles extracted:", total_titles, "\n")
+cat("Unique titles:", unique_titles, "\n")
+
+if (total_titles > 0) {
+  overlap_pct <- (total_titles - unique_titles) / total_titles * 100
+  cat("Overlap ratio:", round(overlap_pct, 1), "%\n\n")
+
+  if (overlap_pct < 30) {
+    cat("CONCLUSION: Google results are SIGNIFICANTLY DIFFERENT across locations!\n")
+    cat("Google is serving location-specific results based on the proxy IP.\n")
+  } else if (overlap_pct < 60) {
+    cat("CONCLUSION: Google results show MODERATE DIFFERENCES across locations.\n")
+  } else {
+    cat("CONCLUSION: Google results are MOSTLY SIMILAR across locations.\n")
+  }
+} else {
+  cat("CONCLUSION: No titles extracted for comparison.\n")
+}
+```
+
+## Batch Requests
+
+Demonstrate making multiple requests efficiently.
+
+```{r batch-requests}
+# Create requests for multiple IP check services
+ip_services <- list(
+  list(url = "https://api.ipify.org"),
+  list(url = "https://icanhazip.com"),
+  list(url = "https://ifconfig.me/ip")
+)
+
+# Use a US proxy for all
+us_proxy <- get_random_proxy(country = "USA")
+ip_services <- lapply(ip_services, function(x) {
+  x$proxy <- us_proxy
+  x
+})
+
+results <- vpn_batch(ip_services, container = "nyc")
+
+cat("IP addresses from different services:\n")
+for (i in seq_along(results)) {
+  cat("-", trimws(results[[i]]$body), "\n")
+}
+```
+
+## Session Info
+
+```{r session-info}
+sessionInfo()
+```
