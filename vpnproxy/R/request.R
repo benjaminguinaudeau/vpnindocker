@@ -273,3 +273,173 @@ vpn_render <- function(url,
 
   httr2::resp_body_json(resp)
 }
+
+
+#' Render Page with JavaScript and Screenshot Capture
+#'
+#' Fetches a URL, executes JavaScript using a headless browser, and captures a screenshot.
+#' Returns both the rendered HTML and a base64-encoded PNG screenshot.
+#'
+#' @param url Character. The URL to render.
+#' @param proxy Character. Proxy address to use. If NULL, a random proxy is selected.
+#' @param container Character. Which VPN container to use: "nyc", "london", or "auto".
+#' @param wait_selector Character. Optional CSS selector to wait for before capturing.
+#' @param timeout Numeric. Request timeout in milliseconds. Default is 30000 (30 seconds).
+#' @param user_agent Character. Browser user agent string. Default is Chrome.
+#' @param .api_port_nyc Numeric. Port for NYC API worker. Default is 8080.
+#' @param .api_port_london Numeric. Port for London API worker. Default is 8081.
+#'
+#' @return A list with:
+#'   \describe{
+#'     \item{status}{HTTP status code}
+#'     \item{body}{Rendered HTML content}
+#'     \item{screenshot}{Base64-encoded PNG screenshot}
+#'     \item{proxy_used}{The proxy that was used}
+#'   }
+#'
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' # Render TikTok search with screenshot
+#' result <- vpn_render_screenshot("https://www.tiktok.com/search?q=taiwan")
+#'
+#' # Save screenshot to file
+#' writeBin(base64enc::base64decode(result$screenshot), "screenshot.png")
+#' }
+vpn_render_screenshot <- function(url,
+                                  proxy = NULL,
+                                  container = "auto",
+                                  wait_selector = NULL,
+                                  timeout = 30000,
+                                  user_agent = NULL,
+                                  .api_port_nyc = 8080,
+                                  .api_port_london = 8081) {
+
+  # Select random proxy if not specified
+  if (is.null(proxy)) {
+    proxies <- get_proxies()
+    if (nrow(proxies) == 0) {
+      cli::cli_abort("No proxies available. Try running refresh_proxies().")
+    }
+    proxy <- sample(proxies$proxy, 1)
+  }
+
+  # Select API endpoint
+  endpoint <- switch(
+    container,
+    "nyc" = paste0("http://localhost:", .api_port_nyc, "/render_with_screenshot"),
+    "london" = paste0("http://localhost:", .api_port_london, "/render_with_screenshot"),
+    "auto" = sample(c(
+      paste0("http://localhost:", .api_port_nyc, "/render_with_screenshot"),
+      paste0("http://localhost:", .api_port_london, "/render_with_screenshot")
+    ), 1),
+    cli::cli_abort("Invalid container: {container}. Use 'nyc', 'london', or 'auto'.")
+  )
+
+  # Build request payload
+  payload <- list(
+    url = url,
+    proxy = proxy,
+    timeout = timeout
+  )
+
+  if (!is.null(wait_selector)) {
+    payload$wait_selector <- wait_selector
+  }
+
+  if (!is.null(user_agent)) {
+    payload$user_agent <- user_agent
+  }
+
+  # Make request to API worker (longer timeout for browser rendering + screenshot)
+  resp <- httr2::request(endpoint) |>
+    httr2::req_body_json(payload) |>
+    httr2::req_timeout(timeout / 1000 + 90) |>
+    httr2::req_perform()
+
+  httr2::resp_body_json(resp)
+}
+
+
+#' TikTok Search via Natural Browsing Flow
+#'
+#' Performs a TikTok search by simulating organic user behavior:
+#' 1. Goes to Google
+#' 2. Searches for "tiktok.com"
+#' 3. Clicks through to TikTok
+#' 4. Uses TikTok's search with the keyword
+#' 5. Ensures "Top" tab is selected
+#'
+#' This approach mimics real user behavior and may bypass bot detection.
+#'
+#' @param keyword Character. The search term to search on TikTok.
+#' @param proxy Character. Proxy address to use. If NULL, a random proxy is selected.
+#' @param container Character. Which VPN container to use: "nyc", "london", or "auto".
+#' @param timeout Numeric. Request timeout in milliseconds. Default is 60000 (60 seconds).
+#' @param .api_port_nyc Numeric. Port for NYC API worker. Default is 8080.
+#' @param .api_port_london Numeric. Port for London API worker. Default is 8081.
+#'
+#' @return A list with:
+#'   \describe{
+#'     \item{status}{HTTP status code}
+#'     \item{body}{Final search results HTML}
+#'     \item{screenshots}{List with $google, $tthome, $ttsearch (base64 PNGs)}
+#'     \item{proxy_used}{The proxy that was used}
+#'   }
+#'
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' # Search TikTok for "Taiwan" via natural browsing flow
+#' result <- vpn_tiktok_search_flow("Taiwan")
+#'
+#' # Save screenshots
+#' writeBin(base64enc::base64decode(result$screenshots$google), "google.png")
+#' writeBin(base64enc::base64decode(result$screenshots$tthome), "tthome.png")
+#' writeBin(base64enc::base64decode(result$screenshots$ttsearch), "ttsearch.png")
+#' }
+vpn_tiktok_search_flow <- function(keyword,
+                                    proxy = NULL,
+                                    container = "auto",
+                                    timeout = 60000,
+                                    .api_port_nyc = 8080,
+                                    .api_port_london = 8081) {
+
+  # Select random proxy if not specified
+  if (is.null(proxy)) {
+    proxies <- get_proxies()
+    if (nrow(proxies) == 0) {
+      cli::cli_abort("No proxies available. Try running refresh_proxies().")
+    }
+    proxy <- sample(proxies$proxy, 1)
+  }
+
+  # Select API endpoint
+  endpoint <- switch(
+    container,
+    "nyc" = paste0("http://localhost:", .api_port_nyc, "/tiktok_search_flow"),
+    "london" = paste0("http://localhost:", .api_port_london, "/tiktok_search_flow"),
+    "auto" = sample(c(
+      paste0("http://localhost:", .api_port_nyc, "/tiktok_search_flow"),
+      paste0("http://localhost:", .api_port_london, "/tiktok_search_flow")
+    ), 1),
+    cli::cli_abort("Invalid container: {container}. Use 'nyc', 'london', or 'auto'.")
+  )
+
+  # Build request payload
+  payload <- list(
+    keyword = keyword,
+    proxy = proxy,
+    timeout = timeout
+  )
+
+  # Make request to API worker (longer timeout for multi-step browsing)
+  resp <- httr2::request(endpoint) |>
+    httr2::req_body_json(payload) |>
+    httr2::req_timeout(timeout / 1000 + 120) |>
+    httr2::req_perform()
+
+  httr2::resp_body_json(resp)
+}
